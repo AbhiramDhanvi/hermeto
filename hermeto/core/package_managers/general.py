@@ -183,7 +183,8 @@ class stop_after_attempt_with_attempt_number_evalutaion_deferred(stop_base):
 
     @override
     def __call__(self, retry_state: "RetryCallState") -> bool:
-        return retry_state.attempt_number >= get_config().http.max_retries
+        # Total attempts = 1 initial call + max_retries retries, matching urllib3 and aiohttp.
+        return retry_state.attempt_number >= get_config().http.max_retries + 1
 
 
 def _raise_fetch_error_when_retries_exhausted(retry_state: Any) -> None:
@@ -227,12 +228,14 @@ def _download_binary_file_with_retry(
 
     session = _get_pkg_requests_session()
     try:
-        response = session.get(url, stream=True, verify=not insecure, auth=auth, timeout=timeout)
-        response.raise_for_status()
+        with session.get(
+            url, stream=True, verify=not insecure, auth=auth, timeout=timeout
+        ) as response:
+            response.raise_for_status()
 
-        with open(download_path, "wb") as f:
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                f.write(chunk)
+            with open(download_path, "wb") as f:
+                for chunk in response.iter_content(chunk_size=chunk_size):
+                    f.write(chunk)
 
     except requests.exceptions.ChunkedEncodingError:
         raise
@@ -420,35 +423,31 @@ async def async_download_files(
 
     async with retry_client as session:
         tasks: set[asyncio.Task] = set()
-
-        for url, download_path in files_to_download.items():
-            if len(tasks) >= concurrency_limit:
-                # Wait for some download to finish before adding a new one
-                done, tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                # Check for exceptions
-                try:
+        try:
+            for url, download_path in files_to_download.items():
+                if len(tasks) >= concurrency_limit:
+                    # Wait for some download to finish before adding a new one
+                    done, tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     await asyncio.gather(*done)
-                except FetchError:
-                    # Close retry_client if any request fails (other tasks can be running,
-                    # if a task is closed with the client open, an Warning is raised).
-                    await retry_client.close()
-                    for t in tasks:
-                        t.cancel()
-                    raise
 
-            tasks.add(
-                asyncio.create_task(
-                    _async_download_binary_file(
-                        session,
-                        url,
-                        download_path,
-                        ssl_context=ssl_context,
-                        headers=headers.get(url) if headers else None,
+                tasks.add(
+                    asyncio.create_task(
+                        _async_download_binary_file(
+                            session,
+                            url,
+                            download_path,
+                            ssl_context=ssl_context,
+                            headers=headers.get(url) if headers else None,
+                        )
                     )
                 )
-            )
 
-        await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
 
 def get_vcs_qualifiers(path_root: StrPath) -> dict[str, str]:

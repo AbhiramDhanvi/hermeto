@@ -41,7 +41,7 @@ def test_download_binary_file(
     content = b"file content"
 
     mock_session = mock.MagicMock()
-    mock_response = mock_session.get.return_value
+    mock_response = mock_session.get.return_value.__enter__.return_value
     mock_response.raise_for_status.return_value = None
     mock_response.iter_content.return_value = [content]
 
@@ -358,3 +358,72 @@ class TestRetryAfterJitterRetry:
         self, mock_get_timeout: mock.Mock, retry: RetryAfterJitterRetry
     ) -> None:
         assert retry.get_timeout(attempt=1, response=None) == self._FALLBACK_TIMEOUT
+
+
+def test_download_binary_file_closes_response_on_error(tmp_path: Path) -> None:
+    mock_session = mock.MagicMock()
+    mock_cm = mock_session.get.return_value
+    mock_response = mock_cm.__enter__.return_value
+    mock_response.raise_for_status.side_effect = requests.HTTPError("500")
+
+    with mock.patch(
+        "hermeto.core.package_managers.general._get_pkg_requests_session",
+        return_value=mock_session,
+    ):
+        with pytest.raises(FetchError):
+            download_binary_file("http://example.org/file.tar.gz", tmp_path / "file.tar.gz")
+
+    mock_cm.__enter__.assert_called_once()
+    mock_cm.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("max_retries", [0, 2])
+def test_deferred_retry_stop_matches_max_retries_plus_initial(
+    monkeypatch: pytest.MonkeyPatch, max_retries: int
+) -> None:
+    monkeypatch.setenv("HERMETO_HTTP__MAX_RETRIES", str(max_retries))
+    monkeypatch.setattr("hermeto.core.config.config", None)
+    stop_strategy = general.stop_after_attempt_with_attempt_number_evalutaion_deferred()
+
+    attempts = 0
+    while True:
+        attempts += 1
+        state = mock.Mock(attempt_number=attempts)
+        if stop_strategy(state):
+            break
+
+    assert attempts == max_retries + 1
+
+
+@pytest.mark.asyncio
+async def test_async_download_files_cancels_pending_tasks_on_final_gather_error(
+    tmp_path: Path,
+) -> None:
+    cancelled_events: list[str] = []
+
+    async def fake_download(
+        _session: aiohttp_retry.RetryClient,
+        url: str,
+        _download_path: str,
+        **_kwargs: Any,
+    ) -> None:
+        if url == "fail":
+            await asyncio.sleep(0.01)
+            raise RuntimeError("boom")
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled_events.append(url)
+            raise
+
+    with mock.patch(
+        "hermeto.core.package_managers.general._async_download_binary_file",
+        side_effect=fake_download,
+    ):
+        with pytest.raises(RuntimeError):
+            await async_download_files(
+                {"fail": str(tmp_path / "a"), "slow": str(tmp_path / "b")},
+                concurrency_limit=2,
+            )
+
+    assert cancelled_events == ["slow"]
