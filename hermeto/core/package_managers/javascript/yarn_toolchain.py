@@ -29,7 +29,12 @@ from semver import Version
 
 from hermeto import APP_NAME
 from hermeto.core.checksum import SUPPORTED_ALGORITHMS, ChecksumInfo, must_match_any_checksum
-from hermeto.core.errors import InvalidChecksum, PackageManagerError
+from hermeto.core.errors import (
+    FileSystemError,
+    InvalidChecksum,
+    PackageManagerError,
+    UnexpectedFormat,
+)
 from hermeto.core.package_managers.general import download_binary_file
 from hermeto.core.rooted_path import RootedPath
 from hermeto.core.utils import get_cache_dir, run_cmd
@@ -51,7 +56,7 @@ def _yarn_cache_dir() -> Path:
                 errno.EACCES, "Permission denied, need rwx access to ", str(cache_dir)
             )
     except OSError as e:
-        raise PackageManagerError(
+        raise FileSystemError(
             f"Could not use Yarn cache directory {cache_dir}: {e}",
             solution=(
                 "Check the cache path, directory permissions, and available disk space, "
@@ -154,17 +159,22 @@ class Yarn:
                 ["--version"],
                 params={"cwd": RootedPath(self.install_dir), "env": {"YARN_IGNORE_PATH": "true"}},
             ).strip()
-        except (PackageManagerError, OSError) as e:
+        except PackageManagerError as e:
             raise PackageManagerError(
                 f"Could not run Yarn at {self.binary}.",
                 solution=f"Remove the cached Yarn installation at {self.install_dir} and retry the request.",
-                stderr=e.stderr if isinstance(e, PackageManagerError) else None,
+                stderr=e.stderr,
+            ) from e
+        except OSError as e:
+            raise FileSystemError(
+                f"Could not run Yarn at {self.binary}: {e}",
+                solution=f"Check permissions and integrity of {self.install_dir}, or remove it and retry.",
             ) from e
 
         try:
             return Version.parse(output)
         except ValueError as e:
-            raise PackageManagerError(
+            raise UnexpectedFormat(
                 "The command `yarn --version` did not return a valid semver."
             ) from e
 
@@ -177,7 +187,8 @@ class Yarn:
         :raises InvalidChecksum: when the checksum in the version is malformed or unsupported.
         :raises ChecksumVerificationFailed: when the downloaded artifact does not match the checksum.
         :raises FetchError: when the release download fails.
-        :raises PackageManagerError: when the archive is invalid or installation fails.
+        :raises UnexpectedFormat: when the downloaded Yarn archive is invalid or unsafe.
+        :raises FileSystemError: when creating or populating the cache directory fails.
         """
         checksum = _get_checksum(version)
         release = version.replace(build=None)
@@ -209,13 +220,13 @@ class Yarn:
 
                 package_dir.rename(dest_dir)
         except (tarfile.ReadError, tarfile.FilterError, EOFError) as e:
-            raise PackageManagerError(
+            raise UnexpectedFormat(
                 f"Failed to extract yarn@{version} from {url}",
                 solution="Retry the request.",
             ) from e
         except OSError as e:
-            raise PackageManagerError(
-                f"Could not install Yarn at {dest_dir}",
+            raise FileSystemError(
+                f"Could not install Yarn at {dest_dir}: {e}",
                 solution="Check the cache path, directory permissions, and available disk space.",
             ) from e
         return cls(binary=entry_point, install_dir=dest_dir)

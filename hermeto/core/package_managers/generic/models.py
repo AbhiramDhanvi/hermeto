@@ -28,7 +28,6 @@ from pydantic_core.core_schema import ValidationInfo
 from typing_extensions import override
 
 from hermeto.core.checksum import ChecksumInfo
-from hermeto.core.errors import PackageManagerError
 from hermeto.core.models.sbom import Component, ExternalReference
 from hermeto.core.rooted_path import RootedPath
 
@@ -196,7 +195,7 @@ class LockfileArtifactBase(BaseModel, ABC):
         # needs to have output_dir context in order to be able to resolve the target path
         # and so that it can be used to check for conflicts with other artifacts
         if not info.context or "output_dir" not in info.context:
-            raise PackageManagerError(
+            raise ValueError(
                 "The `LockfileArtifact` class needs to be called with `output_dir` in the context"
             )
         output_dir: RootedPath = info.context["output_dir"]

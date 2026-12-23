@@ -13,9 +13,12 @@ from semver import Version
 
 from hermeto.core.errors import (
     ChecksumVerificationFailed,
+    ExitError,
     FetchError,
+    FileSystemError,
     InvalidChecksum,
     PackageManagerError,
+    UnexpectedFormat,
 )
 from hermeto.core.package_managers.javascript import yarn_toolchain as toolchain
 from hermeto.core.package_managers.javascript.yarn_toolchain import (
@@ -169,9 +172,10 @@ class TestYarnInstallation:
 
         monkeypatch.setattr(toolchain, "download_binary_file", download)
 
-        with pytest.raises(PackageManagerError):
+        with pytest.raises(FileSystemError) as exc_info:
             Yarn.from_version(Version.parse("1.22.22"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert list(yarn_cache.iterdir()) == []
 
     def test_missing_classic_entry_is_rejected_by_execution(
@@ -215,9 +219,10 @@ class TestYarnInstallation:
         monkeypatch.setattr(toolchain, "download_binary_file", download)
         version = Version.parse("1.22.22")
 
-        with pytest.raises(PackageManagerError) as exc_info:
+        with pytest.raises(UnexpectedFormat) as exc_info:
             Yarn.from_version(version)
 
+        assert exc_info.value.exit_code == ExitError.ERR_UNEXPECTED_FORMAT
         assert isinstance(exc_info.value.__cause__, tarfile.FilterError)
         assert list(yarn_cache.iterdir()) == []
 
@@ -236,9 +241,10 @@ class TestYarnInstallation:
         monkeypatch.setattr(toolchain, "download_binary_file", download)
 
         with mock.patch.object(Path, "mkdir", side_effect=error):
-            with pytest.raises(PackageManagerError) as exc_info:
+            with pytest.raises(FileSystemError) as exc_info:
                 Yarn.from_version(Version.parse("4.6.0"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert exc_info.value.__cause__ is error
         download.assert_not_called()
         assert not yarn_cache.exists()
@@ -256,9 +262,10 @@ class TestYarnInstallation:
             os, "access", lambda path, mode: path != yarn_cache or not (mode & missing_permission)
         )
 
-        with pytest.raises(PackageManagerError) as exc_info:
+        with pytest.raises(FileSystemError) as exc_info:
             Yarn.from_version(Version.parse("4.6.0"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert isinstance(exc_info.value.__cause__, PermissionError)
         download.assert_not_called()
         assert list(yarn_cache.iterdir()) == []
@@ -277,9 +284,10 @@ class TestYarnInstallation:
         monkeypatch.setattr(toolchain, "download_binary_file", download)
 
         with mock.patch.object(toolchain, operation, side_effect=error):
-            with pytest.raises(PackageManagerError) as exc_info:
+            with pytest.raises(FileSystemError) as exc_info:
                 Yarn.from_version(Version.parse("4.6.0"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert exc_info.value.__cause__ is error
         download.assert_not_called()
         assert list(yarn_cache.iterdir()) == []
@@ -296,9 +304,10 @@ class TestYarnInstallation:
         error = OSError(errno.ENOSPC, "No space left on device")
 
         with mock.patch.object(tarfile.TarFile, "extractall", side_effect=error):
-            with pytest.raises(PackageManagerError) as exc_info:
+            with pytest.raises(FileSystemError) as exc_info:
                 Yarn.from_version(Version.parse("1.22.22"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert exc_info.value.__cause__ is error
         assert list(yarn_cache.iterdir()) == []
 
@@ -365,9 +374,10 @@ class TestYarnInstallation:
             toolchain, "download_binary_file", lambda url, path: path.write_bytes(b"not a tarball")
         )
 
-        with pytest.raises(PackageManagerError) as exc_info:
+        with pytest.raises(UnexpectedFormat) as exc_info:
             Yarn.from_version(Version.parse("1.22.22"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_UNEXPECTED_FORMAT
         assert isinstance(exc_info.value.__cause__, tarfile.ReadError)
         assert list(yarn_cache.iterdir()) == []
 
@@ -383,9 +393,10 @@ class TestYarnInstallation:
             lambda url, path: path.write_bytes(content[: len(content) // 2]),
         )
 
-        with pytest.raises(PackageManagerError) as exc_info:
+        with pytest.raises(UnexpectedFormat) as exc_info:
             Yarn.from_version(Version.parse("1.22.22"))
 
+        assert exc_info.value.exit_code == ExitError.ERR_UNEXPECTED_FORMAT
         assert isinstance(exc_info.value.__cause__, EOFError)
         assert list(yarn_cache.iterdir()) == []
 
@@ -442,9 +453,10 @@ class TestYarnInstallation:
         error = PermissionError(errno.EACCES, "Permission denied")
 
         with mock.patch.object(Path, "rename", side_effect=error):
-            with pytest.raises(PackageManagerError) as exc_info:
+            with pytest.raises(FileSystemError) as exc_info:
                 Yarn.from_version(version)
 
+        assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
         assert exc_info.value.__cause__ is error
         assert list(yarn_cache.iterdir()) == []
 
@@ -586,7 +598,10 @@ class TestYarnInstallation:
         assert str(yarn.version) == str(release)
         yarn_runner.assert_called_once()
 
-    @pytest.mark.parametrize("reported_version", ["2.0.0", "2"])
+    @pytest.mark.parametrize(
+        "reported_version, expected_exc",
+        [("2.0.0", PackageManagerError), ("2", UnexpectedFormat)],
+    )
     @pytest.mark.parametrize("yarn_artifact", ["1.22.22", "4.6.0"], indirect=True)
     def test_factory_rejects_wrong_or_invalid_reported_version(
         self,
@@ -595,6 +610,7 @@ class TestYarnInstallation:
         yarn_runner: mock.Mock,
         monkeypatch: pytest.MonkeyPatch,
         reported_version: str,
+        expected_exc: type[Exception],
     ) -> None:
         release, content = yarn_artifact
         monkeypatch.setattr(
@@ -603,7 +619,7 @@ class TestYarnInstallation:
         yarn_runner.side_effect = None
         yarn_runner.return_value = reported_version
 
-        with pytest.raises(PackageManagerError):
+        with pytest.raises(expected_exc):
             Yarn.from_version(release)
 
 
@@ -767,9 +783,10 @@ def test_version_check_preserves_filesystem_failure(
     error = FileNotFoundError(errno.ENOENT, "No such file or directory")
     mock_run_cmd.side_effect = error
 
-    with pytest.raises(PackageManagerError) as exc_info:
+    with pytest.raises(FileSystemError) as exc_info:
         _ = Yarn(tmp_path / "missing/yarn.js", install_dir=tmp_path / "missing").version
 
+    assert exc_info.value.exit_code == ExitError.ERR_FILESYSTEM
     assert exc_info.value.__cause__ is error
     assert exc_info.value.solution is not None
 

@@ -10,6 +10,8 @@ import pytest
 
 from hermeto import APP_NAME
 from hermeto.core.errors import (
+    ExecutableNotFound,
+    ExitError,
     PackageManagerError,
 )
 from hermeto.core.package_managers.gomod.go import (
@@ -144,6 +146,12 @@ class TestGo:
 
         assert mock_run.call_count == 5
         assert mock_sleep.call_count == 4
+
+    @mock.patch("hermeto.core.package_managers.gomod.go.shutil.which", return_value=None)
+    def test_missing_go_binary_raises_executable_not_found(self, _mock_which: mock.Mock) -> None:
+        with pytest.raises(ExecutableNotFound) as exc_info:
+            Go(binary="nonexistent-go")
+        assert exc_info.value.exit_code == ExitError.ERR_EXECUTABLE_NOT_FOUND
 
     @pytest.mark.parametrize("release", ["go1.20", "go1.21.1"])
     @mock.patch.object(Go, "__post_init__", lambda self: None)

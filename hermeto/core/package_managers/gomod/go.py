@@ -21,7 +21,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 from hermeto import APP_NAME
 from hermeto.core.config import get_config
 from hermeto.core.constants import Mode
-from hermeto.core.errors import PackageManagerError
+from hermeto.core.errors import ExecutableNotFound, PackageManagerError
 from hermeto.core.rooted_path import RootedPath
 from hermeto.core.utils import get_cache_dir, run_cmd
 from hermeto.interface.logging import EnforcingModeLoggerAdapter
@@ -135,13 +135,13 @@ class Go:
         Validate binary existence as part of the process.
 
         :return: a callable instance
-        :raises PackageManagerError: if Go toolchain is not found or invalid
+        :raises ExecutableNotFound: if Go toolchain is not found in PATH
         """
         resolved = shutil.which(self.binary)
 
         if resolved is None:
-            raise PackageManagerError(
-                f"Invalid Go binary path: {self.binary}",
+            raise ExecutableNotFound(
+                self.binary,
                 solution=(
                     "Please ensure Go is installed in $PATH or provide a valid path to the Go binary"
                 ),
@@ -523,7 +523,12 @@ def _list_installed_toolchains() -> set[Go]:
         try:
             log.debug("Probing %s toolchain...", bin_path)
             ret.add(Go(binary=bin_path.as_posix()))
-        except (PackageManagerError, OSError, subprocess.CalledProcessError) as e:
+        except (
+            ExecutableNotFound,
+            PackageManagerError,
+            OSError,
+            subprocess.CalledProcessError,
+        ) as e:
             # Logging toolchain probing failures due to [1].
             # [1] https://bandit.readthedocs.io/en/1.8.3/plugins/b112_try_except_continue.html
             log.debug("Toolchain %s failed probing: %s, skipping...", bin_path, e)

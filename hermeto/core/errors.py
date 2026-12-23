@@ -39,6 +39,7 @@ class ExitError(IntEnum):
     ERR_NOT_V1_LOCKFILE = 22
     ERR_UNPINNED_PACKAGE = 23
     ERR_INVALID_VCS_REFERENCE = 24
+    ERR_FILESYSTEM = 25
 
 
 class ErrorRegistryMeta(type):
@@ -370,11 +371,23 @@ class FetchError(BaseError):
     )
 
 
+class FileSystemError(BaseError):
+    """A filesystem operation failed (e.g. cache directory permissions or disk full)."""
+
+    _exit_error: ClassVar[ExitError] = ExitError.ERR_FILESYSTEM
+
+    default_solution = (
+        "Check the target path, directory permissions, and available disk space, then retry."
+    )
+
+
 class PackageManagerError(BaseError):
     """The package manager subprocess returned an error.
 
-    Maybe some configuration is invalid, maybe the package manager was unable to fetch a dependency,
-    maybe the error is intermittent. We don't really know, but we do at least log the stderr.
+    Use this strictly for failures raised when invoking an external package manager
+    subprocess (e.g. non-zero exit status). Missing executables belong in
+    ``ExecutableNotFound``, filesystem/cache failures in ``FileSystemError``, and
+    malformed tool or archive output in ``UnexpectedFormat``.
     """
 
     _exit_error: ClassVar[ExitError] = ExitError.ERR_PACKAGE_MANAGER

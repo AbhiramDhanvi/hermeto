@@ -100,7 +100,7 @@ def test_run_lockfile_parser_raises_exception_on_invalid_json(
 ) -> None:
     mock_run_cmd.return_value = "not valid json"
 
-    with pytest.raises(PackageManagerError):
+    with pytest.raises(UnexpectedFormat):
         _run_lockfile_parser(tmp_path)
 
 

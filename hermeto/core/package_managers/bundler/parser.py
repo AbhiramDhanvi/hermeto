@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from hermeto.core.errors import LockfileNotFound, PackageManagerError
+from hermeto.core.errors import LockfileNotFound, PackageManagerError, UnexpectedFormat
 from hermeto.core.models.input import BundlerBinaryFilters
 from hermeto.core.package_managers.bundler.gem_models import (
     GemDependency,
@@ -76,7 +76,7 @@ def _run_lockfile_parser(package_dir: Path) -> dict[str, Any]:
     try:
         return json.loads(output)
     except json.JSONDecodeError as e:
-        raise PackageManagerError("Failed to load JSON output from parsed Gemfile.lock") from e
+        raise UnexpectedFormat("Failed to load JSON output from parsed Gemfile.lock") from e
 
 
 def parse_lockfile(

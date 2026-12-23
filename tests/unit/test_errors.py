@@ -17,3 +17,9 @@ def test_unsupported_feature_default_friendly_msg() -> None:
 
     no_default = errors.UnsupportedFeature("This feature is not supported", solution=None)
     assert no_default.friendly_msg() == "This feature is not supported"
+
+
+def test_filesystem_error_exit_code() -> None:
+    err = errors.FileSystemError("Cannot write cache directory")
+    assert err.exit_code == errors.ExitError.ERR_FILESYSTEM
+    assert err.solution is not None
